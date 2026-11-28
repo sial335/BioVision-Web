@@ -1,6 +1,6 @@
 {
-  "name": "RBC & Pollen Cell Counter",
-  "short_name": "Cell Counter",
+  "name": "BioVision",
+  "short_name": "BioVision",
   "description": "Offline hemocytometer cell counter (RBC total, pollen live/dead).",
   "start_url": "./index.html",
   "scope": "./",
