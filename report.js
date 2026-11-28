@@ -1,17 +1,24 @@
   // Saves a file. On a phone this opens the Share sheet (Save to Files / Drive / WhatsApp);
   // on a computer it downloads normally.
-  function saveBlob(blob, name, type) {
+    function saveBlob(blob, name, type) {
+    function plainDownload() {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+    }
     const file = new File([blob], name, { type: type });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      navigator.share({ files: [file], title: "BioVision" }).catch(function () {});
+    const isPhone = /Android|iPhone|iPad/i.test(navigator.userAgent);
+    if (isPhone && navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({ files: [file], title: "BioVision" }).catch(function (err) {
+        if (!err || err.name !== "AbortError") plainDownload();   // share failed: download normally
+      });
       return;
     }
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+    plainDownload();
   }
+    
 
   Report.download = function (canvas, filename) {
     canvas.toBlob(function (b) {
