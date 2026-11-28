@@ -1,5 +1,5 @@
 /* Service worker: caches the app so it works with NO internet after the first visit. */
-const CACHE = "biovision-v4";
+const CACHE = "biovision-v5";
 const FILES = [
   "./", "index.html", "style.css", "core.js", "app.js", "report.js",
   "opencv.js", "manifest.webmanifest",
