@@ -356,7 +356,8 @@
     }
   }
 
-  function exportCSV() {
+  
+      function exportCSV() {
     const list = loadHistory();
     if (!list.length) { msg("Nothing saved yet."); return; }
     const cols = ["time", "cell_type", "total", "auto_total", "edits_added", "edits_removed",
@@ -365,18 +366,26 @@
                   "blur_score", "touching_pct", "sq_x", "sq_y", "sq_w", "sq_h",
                   "min_radius", "max_radius", "sensitivity", "blue_margin"];
     const blob = new Blob([Core.toCSV(list, cols)], { type: "text/csv" });
+
+    function plainDownload() {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "cell_counts.csv";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+    }
+
     const file = new File([blob], "cell_counts.csv", { type: "text/csv" });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      navigator.share({ files: [file], title: "BioVision results" }).catch(function () {});
+    const isPhone = /Android|iPhone|iPad/i.test(navigator.userAgent);
+    if (isPhone && navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({ files: [file], title: "BioVision results" }).catch(function (err) {
+        if (!err || err.name !== "AbortError") plainDownload();   // share failed: download normally
+      });
       return;
     }
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "cell_counts.csv";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    plainDownload();
   }
 
   // ---------------------------------------------------------------
