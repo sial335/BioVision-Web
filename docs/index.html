@@ -4,10 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0b5d4b">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="BioVision">
   <title>BioVision</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -102,8 +105,20 @@
 <!-- OpenCV.js must sit next to this file (see README) -->
 <script src="opencv.js" async
         onerror="document.getElementById('status').textContent='opencv.js missing';document.getElementById('status').className='badge bad';"></script>
+<script src="storage.js"></script>
 <script src="core.js"></script>
 <script src="report.js"></script>
 <script src="app.js"></script>
+
+<script>
+  // Offline support: remove this block if app.js already registers sw.js
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", function () {
+      navigator.serviceWorker.register("sw.js")
+        .then(function () { console.log("BioVision offline ready"); })
+        .catch(function (err) { console.log("SW failed", err); });
+    });
+  }
+</script>
 </body>
 </html>
