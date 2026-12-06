@@ -42,10 +42,25 @@
   // ---------------------------------------------------------------
   // OpenCV.js loading (works with the classic and the Promise build)
   // ---------------------------------------------------------------
+
+  // The badge says "Ready (offline)" ONLY when the service worker is really in control.
+  function setStatus() {
+    const ok = "serviceWorker" in navigator && navigator.serviceWorker.controller;
+    $("status").textContent = ok ? "Ready (offline)" : "Ready (open once with internet)";
+    $("status").className = ok ? "badge ok" : "badge warn";
+  }
+
   function markReady() {
     cvReady = true;
-    $("status").textContent = "Ready (offline)";
-    $("status").className = "badge ok";
+    setStatus();
+  }
+
+  // Offline support: registered on its own so no other error can stop it
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", function () {
+      navigator.serviceWorker.register("sw.js").catch(function (e) { console.log("SW failed", e); });
+    });
+    navigator.serviceWorker.addEventListener("controllerchange", function () { if (cvReady) setStatus(); });
   }
 
   function waitForCv() {
@@ -73,6 +88,20 @@
   // small UI helpers
   // ---------------------------------------------------------------
   function msg(text) { $("msg").textContent = text; }
+
+  // message shown right under the Save button (the #msg line is at the top of the page)
+  function say(text, bad) {
+    msg(text);
+    let el = $("saveMsg");
+    if (!el) {
+      el = document.createElement("p");
+      el.id = "saveMsg";
+      el.className = "hint";
+      $("btnSave").parentNode.insertAdjacentElement("afterend", el);
+    }
+    el.textContent = text;
+    el.style.color = bad ? "#c62828" : "";
+  }
 
   function bindRange(id, outId) {
     const el = $(id), out = $(outId);
@@ -285,7 +314,7 @@
   }
   function storeHistory(list) {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(list)); return true; }
-    catch (e) { msg("Could not save on this device (storage blocked)."); return false; }
+    catch (e) { say("Could not save on this device: " + e.name, true); return false; }
   }
   function loadPrefs() {
     try { return JSON.parse(localStorage.getItem(PREF_KEY) || "{}"); }
@@ -317,6 +346,11 @@
   }
 
   function saveResult() {
+    try { saveResultInner(); }
+    catch (e) { say("Save failed: " + (e && e.message ? e.message : e), true); }
+  }
+
+  function saveResultInner() {
     if (!lastResult) return;
     const r = lastResult, res = r.res;
     const manual = $("manual").value;
@@ -348,7 +382,7 @@
     });
     if (storeHistory(list)) {
       renderHistory(); refreshGrowth(); refreshAccuracy();
-      msg("Saved. Use Export all (CSV) to download every saved result.");
+      say("Saved. Use Export all (CSV) to download every saved result.");
       const b = $("btnSave");
       b.textContent = "Saved \u2713 (" + list.length + ")";
       setTimeout(function () { b.textContent = "Save result"; }, 2500);
@@ -356,8 +390,7 @@
     }
   }
 
-  
-      function exportCSV() {
+  function exportCSV() {
     const list = loadHistory();
     if (!list.length) { msg("Nothing saved yet."); return; }
     const cols = ["time", "cell_type", "total", "auto_total", "edits_added", "edits_removed",
@@ -367,25 +400,14 @@
                   "min_radius", "max_radius", "sensitivity", "blue_margin"];
     const blob = new Blob([Core.toCSV(list, cols)], { type: "text/csv" });
 
-    function plainDownload() {
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = "cell_counts.csv";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
-    }
-
-    const file = new File([blob], "cell_counts.csv", { type: "text/csv" });
-    const isPhone = /Android|iPhone|iPad/i.test(navigator.userAgent);
-    if (isPhone && navigator.canShare && navigator.canShare({ files: [file] })) {
-      navigator.share({ files: [file], title: "BioVision results" }).catch(function (err) {
-        if (!err || err.name !== "AbortError") plainDownload();   // share failed: download normally
-      });
-      return;
-    }
-    plainDownload();
+    // direct download (works on phones and computers)
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "cell_counts.csv";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 15000);
   }
 
   // ---------------------------------------------------------------
@@ -581,6 +603,9 @@
   // wiring
   // ---------------------------------------------------------------
   function init() {
+    // ask the phone to keep saved results (stops it clearing them when space is low)
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+
     if (!Core.sizeStats) { msg("Please update core.js together with app.js."); }
 
     [["left", "oLeft"], ["top", "oTop"], ["width", "oWidth"], ["height", "oHeight"],
@@ -612,10 +637,6 @@
     refreshAccuracy();
     loadReportScript();
     waitForCv();
-
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("sw.js").catch(function () { /* works without it, just not offline */ });
-    }
   }
 
   document.addEventListener("DOMContentLoaded", init);
