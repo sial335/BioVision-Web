@@ -1,4 +1,4 @@
-# Cell Counter (phone / offline web app)
+# BioVision (phone / offline web app)
 
 Counts RBC (total) and pollen (live / dead, trypan blue) from a hemocytometer
 photo. Runs entirely on the device, works with no internet after the first
