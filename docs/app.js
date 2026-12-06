@@ -44,9 +44,17 @@
   // ---------------------------------------------------------------
 
   // The badge says "Ready (offline)" ONLY when the service worker is really in control.
+  let swNote = "";            // why offline set-up failed (shown in the badge)
+  let swRegistered = false;
   function setStatus() {
     const ok = "serviceWorker" in navigator && navigator.serviceWorker.controller;
-    $("status").textContent = ok ? "Ready (offline)" : "Ready (open once with internet)";
+    let t = "Ready (offline)";
+    if (!ok) {
+      if (swNote) t = "Offline NOT set up: " + swNote;
+      else if (swRegistered) t = "Ready (reload the page once for offline)";
+      else t = "Ready (open once with internet)";
+    }
+    $("status").textContent = t;
     $("status").className = ok ? "badge ok" : "badge warn";
   }
 
@@ -58,9 +66,16 @@
   // Offline support: registered on its own so no other error can stop it
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", function () {
-      navigator.serviceWorker.register("sw.js").catch(function (e) { console.log("SW failed", e); });
+      navigator.serviceWorker.register("sw.js").then(function () {
+        swRegistered = true; swNote = ""; if (cvReady) setStatus();
+      }).catch(function (e) {
+        swNote = (e && e.name ? e.name : "error") + (e && e.message ? " - " + e.message : "");
+        if (cvReady) setStatus();
+      });
     });
     navigator.serviceWorker.addEventListener("controllerchange", function () { if (cvReady) setStatus(); });
+  } else {
+    swNote = "this browser blocks service workers (private mode, in-app browser or blocked site data)";
   }
 
   function waitForCv() {
@@ -308,13 +323,20 @@
   // ---------------------------------------------------------------
   // saved results + CSV export (stored on this device only)
   // ---------------------------------------------------------------
+  let memHistory = null;      // used only if the browser blocks saving on the device
   function loadHistory() {
+    if (memHistory) return memHistory;
     try { return JSON.parse(localStorage.getItem(STORE_KEY) || "[]"); }
     catch (e) { return []; }
   }
   function storeHistory(list) {
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(list)); return true; }
-    catch (e) { say("Could not save on this device: " + e.name, true); return false; }
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(list)); memHistory = null; return true; }
+    catch (e) {
+      memHistory = list;      // keep it in memory so the app still works
+      say("This browser blocked saving (" + e.name + "). Results are kept only until you close the app. " +
+          "Tap Export all (CSV) now to keep them.", true);
+      return true;
+    }
   }
   function loadPrefs() {
     try { return JSON.parse(localStorage.getItem(PREF_KEY) || "{}"); }
@@ -382,7 +404,7 @@
     });
     if (storeHistory(list)) {
       renderHistory(); refreshGrowth(); refreshAccuracy();
-      say("Saved. Use Export all (CSV) to download every saved result.");
+      if (!memHistory) say("Saved. Use Export all (CSV) to download every saved result.");
       const b = $("btnSave");
       b.textContent = "Saved \u2713 (" + list.length + ")";
       setTimeout(function () { b.textContent = "Save result"; }, 2500);
