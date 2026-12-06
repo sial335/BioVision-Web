@@ -2,8 +2,8 @@
  * report.js - builds the one-page "summary-first" BioVision report on a canvas.
  * No library needed, so it works offline and on Android and iPhone.
  *   const canvas = Report.build({...});
- *   Report.download(canvas, "report.png");   // image (Share sheet on phones)
- *   Report.printAsPdf(canvas);               // makes a one-page PDF (Share sheet on phones)
+ *   Report.download(canvas, "report.png");   // saves the image (direct download)
+ *   Report.printAsPdf(canvas);               // makes a one-page PDF (direct download)
  * Needs core.js loaded first (uses Core.histogramBins and Core.detectPhase).
  */
 (function (root) {
@@ -274,25 +274,15 @@
     return cv;
   };
 
-  // Saves a file. On a phone it tries the Share sheet first; if that fails (or on a
-  // computer) it does the normal download.
+  // Saves a file with a direct download (works on phones and computers).
   function saveBlob(blob, name, type) {
-    function plainDownload() {
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = name;
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
-    }
-    const file = new File([blob], name, { type: type });
-    const isPhone = /Android|iPhone|iPad/i.test(navigator.userAgent);
-    if (isPhone && navigator.canShare && navigator.canShare({ files: [file] })) {
-      navigator.share({ files: [file], title: "BioVision" }).catch(function (err) {
-        if (!err || err.name !== "AbortError") plainDownload();   // share failed: download normally
-      });
-      return;
-    }
-    plainDownload();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 15000);
   }
 
   Report.download = function (canvas, filename) {
