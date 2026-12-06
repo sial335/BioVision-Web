@@ -1,9 +1,9 @@
 /* BioVision service worker: caches the app so it opens with NO internet after the first visit. */
-const CACHE = "biovision-v9";   // change this number every time you edit ANY file
+const CACHE = "biovision-v10";   // change this number every time you edit ANY file
 
 // Must cache successfully, otherwise the install fails (so you notice a missing file)
 const CORE = [
-  "./", "index.html", "style.css", "core.js", "storage.js", "app.js",
+  "./", "index.html", "style.css", "core.js", "app.js",
   "report.js", "manifest.webmanifest"
 ];
 
@@ -15,10 +15,13 @@ const EXTRA = [
 self.addEventListener("install", function (e) {
   e.waitUntil(
     caches.open(CACHE).then(function (cache) {
-      return cache.addAll(CORE).then(function () {
-        return Promise.all(EXTRA.map(function (f) {
-          return cache.add(f).catch(function () { /* skip if missing */ });
-        }));
+      // cache every file one by one: a single missing file can no longer block the install
+      return Promise.all(CORE.concat(EXTRA).map(function (f) {
+        return cache.add(f).catch(function () { return null; });
+      })).then(function () {
+        return cache.match("index.html").then(function (hit) {
+          if (!hit) throw new Error("index.html could not be cached");
+        });
       });
     }).then(function () { return self.skipWaiting(); })
   );
