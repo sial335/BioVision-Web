@@ -1,9 +1,9 @@
 /* BioVision service worker: caches the app so it opens with NO internet after the first visit. */
-const CACHE = "biovision-v8";   // change this number every time you edit ANY file
+const CACHE = "biovision-v9";   // change this number every time you edit ANY file
 
 // Must cache successfully, otherwise the install fails (so you notice a missing file)
 const CORE = [
-  "./", "index.html", "style.css", "core.js", "app.js",
+  "./", "index.html", "style.css", "core.js", "storage.js", "app.js",
   "report.js", "manifest.webmanifest"
 ];
 
