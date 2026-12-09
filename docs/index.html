@@ -57,7 +57,7 @@
     <details>
       <summary>Detection settings</summary>
       <div class="sliders">
-        <label>Smallest cell radius <output id="oMinR">8</output> px<input id="minR" type="range" min="4" max="60" value="8"></label>
+        <label>Smallest cell radius <output id="oMinR">8</output> px<input id="minR" type="range" min="2" max="60" value="8"></label>
         <label>Largest cell radius <output id="oMaxR">16</output> px<input id="maxR" type="range" min="6" max="120" value="16"></label>
         <label>Sensitivity <output id="oSens">18</output> (lower = finds more)<input id="sens" type="range" min="8" max="60" value="18"></label>
         <label class="pollenOnly" hidden>Blueness margin <output id="oMargin">10</output> (higher = fewer dead)<input id="margin" type="range" min="0" max="60" value="10"></label>
@@ -82,7 +82,7 @@
     </div>
     <p id="conc" class="hint"></p>
     <canvas id="out"></canvas>
-    <p class="hint">Green = counted (red = dead pollen), yellow = ignored by the border rule (right / bottom edge).</p>
+    <p class="hint">Green = counted (red = dead pollen), yellow = ignored by the border rule (right / bottom edge), orange = rejected as debris (WBC mode).</p>
     <label class="num wide">Manual count for this square (optional)<input id="manual" type="number" min="0" step="1" placeholder="e.g. 112"></label>
     <div class="row">
       <button id="btnSave" class="primary">Save result</button>
@@ -109,16 +109,7 @@
 <script src="core.js"></script>
 <script src="report.js"></script>
 <script src="app.js"></script>
+<!-- the service worker is registered inside app.js -->
 
-<script>
-  // Offline support: remove this block if app.js already registers sw.js
-  if ("serviceWorker" in navigator) {
-    window.addEventListener("load", function () {
-      navigator.serviceWorker.register("sw.js")
-        .then(function () { console.log("BioVision offline ready"); })
-        .catch(function (err) { console.log("SW failed", err); });
-    });
-  }
-</script>
 </body>
 </html>
