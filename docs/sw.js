@@ -1,9 +1,9 @@
 /* BioVision service worker: caches the app so it opens with NO internet after the first visit. */
-const CACHE = "biovision-v10";   // change this number every time you edit ANY file
+const CACHE = "biovision-v11";   // change this number every time you edit ANY file
 
 // Must cache successfully, otherwise the install fails (so you notice a missing file)
 const CORE = [
-  "./", "index.html", "style.css", "core.js", "app.js",
+  "./", "index.html", "style.css", "core.js","storage.js", "app.js",
   "report.js", "manifest.webmanifest"
 ];
 
@@ -40,7 +40,16 @@ self.addEventListener("activate", function (e) {
 
 self.addEventListener("fetch", function (e) {
   if (e.request.method !== "GET") return;
-  if (new URL(e.request.url).origin !== location.origin) return;
+  if (new URL(e.request.url).origin !== location.origin) return;  
+  // page loads: always serve the cached app shell, whatever the exact launch URL is
+  if (e.request.mode === "navigate") {
+    e.respondWith(
+      caches.match("index.html").then(function (hit) {
+        return hit || fetch(e.request).catch(function () { return Response.error(); });
+      })
+    );
+    return;
+  }
 
   e.respondWith(
     caches.match(e.request, { ignoreSearch: true }).then(function (hit) {
