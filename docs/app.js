@@ -9,6 +9,7 @@
  *   - growth curve with doubling time (from saved readings of one experiment)
  *   - one-page report (image or Save as PDF)
  *   - yeast kept as an optional (beta) mode
+ *   - WBC (beta) mode: small dark specks counted with a dedicated detector (detectWbc)
  * The new panels are created by this file, so index.html needs no changes.
  * Needs the matching core.js and report.js (report.js loads by itself).
  */
@@ -21,10 +22,13 @@
   const DEFAULTS = {                     // same starting values as cell_detection.py / viability.py
     rbc:    { minR: 8,  maxR: 16, sens: 18 },
     pollen: { minR: 24, maxR: 44, sens: 26 },
-    yeast:  { minR: 6,  maxR: 14, sens: 18 }     // NEW: provisional, tune on real yeast photos
+    yeast:  { minR: 6,  maxR: 14, sens: 18 },    // NEW: provisional, tune on real yeast photos
+    wbc:    { minR: 8,  maxR: 16, sens: 12 }     // NEW: radius sliders are ignored for WBC; sensitivity = detection threshold
   };
   const STORE_KEY = "cellcounter_history_v1";    // keep this name so saved results are not lost
   const PREF_KEY = "cellcounter_prefs_v1";       // NEW
+  const WBC_R_UM = [0.9, 5.0];                   // NEW: accepted WBC speck radius in micrometres
+  const WBC_RANGE = [4500, 11000];               // NEW: usual adult WBC range, per microlitre
 
   let mode = "rbc";
   let cvReady = false;
@@ -205,6 +209,66 @@
     }
   }
 
+  // NEW: WBC detection only (small dark specks). thr = sensitivity slider; lower finds more.
+  // Not used for RBC, pollen or yeast.
+  function detectWbc(imageData, thr, umPerPx) {
+    const mats = [];
+    const M = () => { const m = new cv.Mat(); mats.push(m); return m; };
+    const K = (shape, w, h) => { const k = cv.getStructuringElement(shape, new cv.Size(w, h)); mats.push(k); return k; };
+    const src = cv.matFromImageData(imageData); mats.push(src);
+    try {
+      const rows = src.rows;
+      const grey = M(); cv.cvtColor(src, grey, cv.COLOR_RGBA2GRAY);
+
+      // 1. valid area: ignore the dark corners outside the microscope field
+      const soft = M(); cv.GaussianBlur(grey, soft, new cv.Size(0, 0), 5, 5, cv.BORDER_DEFAULT);
+      const valid = M(); cv.threshold(soft, valid, 90, 255, cv.THRESH_BINARY);
+      cv.erode(valid, valid, K(cv.MORPH_RECT, 31, 31));
+
+      // 2. grid lines = long bright structures; mask them out
+      const bg = M(); cv.GaussianBlur(grey, bg, new cv.Size(0, 0), 20, 20, cv.BORDER_DEFAULT);
+      const diff = M(); cv.subtract(grey, bg, diff);
+      const bright = M(); cv.threshold(diff, bright, 20, 255, cv.THRESH_BINARY);
+      const L = Math.max(15, Math.round(0.04 * rows));
+      const lh = M(), lv = M();
+      cv.morphologyEx(bright, lh, cv.MORPH_OPEN, K(cv.MORPH_RECT, L, 1));
+      cv.morphologyEx(bright, lv, cv.MORPH_OPEN, K(cv.MORPH_RECT, 1, L));
+      cv.bitwise_or(lh, lv, lh);
+      cv.dilate(lh, lh, K(cv.MORPH_RECT, 17, 17));
+      const notGrid = M(); cv.bitwise_not(lh, notGrid);
+
+      // 3. small dark specks: black top-hat
+      let k = Math.round(2 * WBC_R_UM[1] / umPerPx) | 1;
+      k = Math.max(k + 4, 9);
+      const gs = M(); cv.GaussianBlur(grey, gs, new cv.Size(0, 0), 0.8, 0.8, cv.BORDER_DEFAULT);
+      const bh = M(); cv.morphologyEx(gs, bh, cv.MORPH_BLACKHAT, K(cv.MORPH_ELLIPSE, k, k));
+      const mask = M(); cv.threshold(bh, mask, thr, 255, cv.THRESH_BINARY);
+      cv.bitwise_and(mask, valid, mask);
+      cv.bitwise_and(mask, notGrid, mask);
+
+      // 4. keep specks of cell size and roughly round
+      const labels = M(), stats = M(), cents = M();
+      const n = cv.connectedComponentsWithStats(mask, labels, stats, cents, 8, cv.CV_32S);
+      const aMin = Math.PI * Math.pow(WBC_R_UM[0] / umPerPx, 2);
+      const aMax = Math.PI * Math.pow(WBC_R_UM[1] / umPerPx, 2);
+      const out = [];
+      for (let i = 1; i < n; i++) {
+        const a = stats.intAt(i, cv.CC_STAT_AREA);
+        if (a < aMin || a > aMax) continue;
+        const bw = stats.intAt(i, cv.CC_STAT_WIDTH), bhh = stats.intAt(i, cv.CC_STAT_HEIGHT);
+        if (Math.max(bw, bhh) > 2.2 * Math.min(bw, bhh) + 1) continue;     // streaks, not cells
+        out.push({ x: cents.doubleAt(i, 0), y: cents.doubleAt(i, 1), r: Math.max(Math.sqrt(a / Math.PI), 1.5) + 2 });
+      }
+      const kept = [];                         // merge detections of the same speck
+      for (const c of out) {
+        if (kept.every(q => Math.hypot(c.x - q.x, c.y - q.y) >= 2 * Math.max(c.r, q.r))) kept.push(c);
+      }
+      return kept;
+    } finally {
+      mats.forEach(m => { try { m.delete(); } catch (e) { /* ignore */ } });
+    }
+  }
+
   function runCount() {
     if (!hasImage) { msg("Take or choose a photo first."); return; }
     if (!cvReady) { msg("OpenCV is still loading, try again in a moment."); return; }
@@ -219,7 +283,9 @@
         const crop = srcCanvas.getContext("2d").getImageData(x, y, w, h);
         const minR = +$("minR").value, maxR = +$("maxR").value, sens = +$("sens").value;
 
-        const circles = houghCircles(crop, minR, Math.max(maxR, minR + 1), sens);
+        const circles = mode === "wbc"                                                  // NEW
+          ? detectWbc(crop, sens, Core.umPerPx(w, +$("xSide").value || 1))
+          : houghCircles(crop, minR, Math.max(maxR, minR + 1), sens);
         const res = Core.process(circles, crop.data, w, h, { mode: mode, margin: +$("margin").value });
 
         lastResult = {
@@ -282,6 +348,13 @@
     $("conc").textContent = "Concentration: " + Math.round(conc).toLocaleString() +
       " cells/mL (count / squares / volume of one " + side + " mm square x dilution). " +
       "Ignored at right/bottom border: " + res.excluded.length + ".";
+
+    if (mode === "wbc") {                                                 // NEW
+      const perUl = conc / 1000;
+      const st = perUl < WBC_RANGE[0] ? "below" : perUl > WBC_RANGE[1] ? "above" : "within";
+      $("conc").textContent += " WBC: " + Math.round(perUl).toLocaleString() + " per \u00B5L (" + st +
+        " the usual adult range of 4,500 to 11,000).";
+    }
 
     const calibrate = $("xCalib").checked;                                // NEW
     lr.umPerPx = calibrate ? Core.umPerPx(lr.square[2], side) : null;
@@ -572,7 +645,7 @@
       '<section style="margin:12px 0;padding:12px;border:1px solid rgba(128,128,128,.4);border-radius:10px">' +
       '<h3 style="margin:0 0 8px">Accuracy check: app vs manual count</h3>' +
       '<p><label>Cell type: <select id="xValType"><option value="rbc">rbc</option><option value="pollen">pollen</option>' +
-      '<option value="yeast">yeast</option></select></label></p>' +
+      '<option value="yeast">yeast</option><option value="wbc">wbc</option></select></label></p>' +
       '<p id="xValText"><small></small></p><div id="xValBox"></div>' +
       '<p><button type="button" id="xValImg">Download accuracy graph</button></p></section>';
     const anchor = $("historySection");
