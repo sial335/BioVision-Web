@@ -26,8 +26,8 @@
   <section class="card">
     <h2>1. Cell type</h2>
     <label class="choice"><input type="radio" name="mode" value="rbc" checked> Red blood cells (total count)</label>
-    <label class="choice"><input type="radio" name="mode" value="wbc" checked> White blood cells (total count)</label>
     <label class="choice"><input type="radio" name="mode" value="pollen"> Pollen (live / dead, trypan blue)</label>
+    <label class="choice"><input type="radio" name="mode" value="wbc"> White blood cells (total count, beta)</label>
   </section>
 
   <!-- 2. photo -->
@@ -46,7 +46,7 @@
   <section class="card" id="viewSection" hidden>
     <h2>3. Counting square</h2>
     <p class="hint">Move the green box so it covers ONE counting square (bounded by the triple lines).
-       Only cells inside it are counted.</p>
+       Only cells inside it are counted. For WBC, cover the whole 1 mm corner square, set the square side to 1 mm, and use the radius sliders as the speck radius in pixels.</p>
     <canvas id="view"></canvas>
     <div class="sliders">
       <label>Left <output id="oLeft">25</output>%<input id="left" type="range" min="0" max="95" value="25"></label>
@@ -58,7 +58,7 @@
     <details>
       <summary>Detection settings</summary>
       <div class="sliders">
-        <label>Smallest cell radius <output id="oMinR">8</output> px<input id="minR" type="range" min="2" max="60" value="8"></label>
+        <label>Smallest cell radius <output id="oMinR">8</output> px<input id="minR" type="range" min="1" max="60" value="8"></label>
         <label>Largest cell radius <output id="oMaxR">16</output> px<input id="maxR" type="range" min="6" max="120" value="16"></label>
         <label>Sensitivity <output id="oSens">18</output> (lower = finds more)<input id="sens" type="range" min="8" max="60" value="18"></label>
         <label class="pollenOnly" hidden>Blueness margin <output id="oMargin">10</output> (higher = fewer dead)<input id="margin" type="range" min="0" max="60" value="10"></label>
@@ -83,7 +83,7 @@
     </div>
     <p id="conc" class="hint"></p>
     <canvas id="out"></canvas>
-    <p class="hint">Green = counted (red = dead pollen), yellow = ignored by the border rule (right / bottom edge), orange = rejected as debris (WBC mode).</p>
+    <p class="hint">Green = counted (red = dead pollen), yellow = ignored by the border rule (right / bottom edge).</p>
     <label class="num wide">Manual count for this square (optional)<input id="manual" type="number" min="0" step="1" placeholder="e.g. 112"></label>
     <div class="row">
       <button id="btnSave" class="primary">Save result</button>
