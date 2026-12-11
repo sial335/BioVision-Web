@@ -23,11 +23,10 @@
     rbc:    { minR: 8,  maxR: 16, sens: 18 },
     pollen: { minR: 24, maxR: 44, sens: 26 },
     yeast:  { minR: 6,  maxR: 14, sens: 18 },    // NEW: provisional, tune on real yeast photos
-    wbc:    { minR: 8,  maxR: 16, sens: 12 }     // NEW: radius sliders are ignored for WBC; sensitivity = detection threshold
+    wbc:    { minR: 1,  maxR: 8,  sens: 12 }     // NEW: for WBC the radius sliders mean speck radius in pixels; sensitivity = detection threshold
   };
   const STORE_KEY = "cellcounter_history_v1";    // keep this name so saved results are not lost
   const PREF_KEY = "cellcounter_prefs_v1";       // NEW
-  const WBC_R_UM = [0.9, 5.0];                   // NEW: accepted WBC speck radius in micrometres
   const WBC_RANGE = [4500, 11000];               // NEW: usual adult WBC range, per microlitre
 
   let mode = "rbc";
@@ -209,9 +208,9 @@
     }
   }
 
-  // NEW: WBC detection only (small dark specks). thr = sensitivity slider; lower finds more.
-  // Not used for RBC, pollen or yeast.
-  function detectWbc(imageData, thr, umPerPx) {
+  // NEW: WBC detection only (small dark specks). thr = sensitivity slider (lower finds more);
+  // minRpx / maxRpx = the radius sliders, in pixels. Not used for RBC, pollen or yeast.
+  function detectWbc(imageData, thr, minRpx, maxRpx) {
     const mats = [];
     const M = () => { const m = new cv.Mat(); mats.push(m); return m; };
     const K = (shape, w, h) => { const k = cv.getStructuringElement(shape, new cv.Size(w, h)); mats.push(k); return k; };
@@ -220,12 +219,10 @@
       const rows = src.rows;
       const grey = M(); cv.cvtColor(src, grey, cv.COLOR_RGBA2GRAY);
 
-      // 1. valid area: ignore the dark corners outside the microscope field
       const soft = M(); cv.GaussianBlur(grey, soft, new cv.Size(0, 0), 5, 5, cv.BORDER_DEFAULT);
       const valid = M(); cv.threshold(soft, valid, 90, 255, cv.THRESH_BINARY);
       cv.erode(valid, valid, K(cv.MORPH_RECT, 31, 31));
 
-      // 2. grid lines = long bright structures; mask them out
       const bg = M(); cv.GaussianBlur(grey, bg, new cv.Size(0, 0), 20, 20, cv.BORDER_DEFAULT);
       const diff = M(); cv.subtract(grey, bg, diff);
       const bright = M(); cv.threshold(diff, bright, 20, 255, cv.THRESH_BINARY);
@@ -237,8 +234,7 @@
       cv.dilate(lh, lh, K(cv.MORPH_RECT, 17, 17));
       const notGrid = M(); cv.bitwise_not(lh, notGrid);
 
-      // 3. small dark specks: black top-hat
-      let k = Math.round(2 * WBC_R_UM[1] / umPerPx) | 1;
+      let k = Math.round(2 * maxRpx) | 1;
       k = Math.max(k + 4, 9);
       const gs = M(); cv.GaussianBlur(grey, gs, new cv.Size(0, 0), 0.8, 0.8, cv.BORDER_DEFAULT);
       const bh = M(); cv.morphologyEx(gs, bh, cv.MORPH_BLACKHAT, K(cv.MORPH_ELLIPSE, k, k));
@@ -246,24 +242,25 @@
       cv.bitwise_and(mask, valid, mask);
       cv.bitwise_and(mask, notGrid, mask);
 
-      // 4. keep specks of cell size and roughly round
       const labels = M(), stats = M(), cents = M();
       const n = cv.connectedComponentsWithStats(mask, labels, stats, cents, 8, cv.CV_32S);
-      const aMin = Math.PI * Math.pow(WBC_R_UM[0] / umPerPx, 2);
-      const aMax = Math.PI * Math.pow(WBC_R_UM[1] / umPerPx, 2);
+      const aMin = Math.PI * minRpx * minRpx, aMax = Math.PI * maxRpx * maxRpx;
       const out = [];
+      let small = 0, big = 0, notRound = 0;
       for (let i = 1; i < n; i++) {
         const a = stats.intAt(i, cv.CC_STAT_AREA);
-        if (a < aMin || a > aMax) continue;
+        if (a < aMin) { small++; continue; }
+        if (a > aMax) { big++; continue; }
         const bw = stats.intAt(i, cv.CC_STAT_WIDTH), bhh = stats.intAt(i, cv.CC_STAT_HEIGHT);
-        if (Math.max(bw, bhh) > 2.2 * Math.min(bw, bhh) + 1) continue;     // streaks, not cells
+        if (Math.max(bw, bhh) > 2.2 * Math.min(bw, bhh) + 1) { notRound++; continue; }
         out.push({ x: cents.doubleAt(i, 0), y: cents.doubleAt(i, 1), r: Math.max(Math.sqrt(a / Math.PI), 1.5) + 2 });
       }
-      const kept = [];                         // merge detections of the same speck
+      const kept = [];
       for (const c of out) {
         if (kept.every(q => Math.hypot(c.x - q.x, c.y - q.y) >= 2 * Math.max(c.r, q.r))) kept.push(c);
       }
-      return kept;
+      return { circles: kept,
+               info: (n - 1) + " dark specks found; rejected: " + small + " too small, " + big + " too large, " + notRound + " not round." };
     } finally {
       mats.forEach(m => { try { m.delete(); } catch (e) { /* ignore */ } });
     }
@@ -283,9 +280,13 @@
         const crop = srcCanvas.getContext("2d").getImageData(x, y, w, h);
         const minR = +$("minR").value, maxR = +$("maxR").value, sens = +$("sens").value;
 
-        const circles = mode === "wbc"                                                  // NEW
-          ? detectWbc(crop, sens, Core.umPerPx(w, +$("xSide").value || 1))
-          : houghCircles(crop, minR, Math.max(maxR, minR + 1), sens);
+        let circles, wbcInfo = "";
+        if (mode === "wbc") {                                                           // NEW
+          const wr = detectWbc(crop, sens, minR, Math.max(maxR, minR + 1));
+          circles = wr.circles; wbcInfo = wr.info;
+        } else {
+          circles = houghCircles(crop, minR, Math.max(maxR, minR + 1), sens);
+        }
         const res = Core.process(circles, crop.data, w, h, { mode: mode, margin: +$("margin").value });
 
         lastResult = {
@@ -293,6 +294,7 @@
           params: { minR: minR, maxR: maxR, sens: sens },
           blur: Core.blurScore(crop.data, w, h),          // NEW
           autoTotal: res.total,                           // NEW: the app's own count, before any tap corrections
+          wbcInfo: wbcInfo,                               // NEW
           added: 0, removed: 0
         };
         drawOutput();
@@ -354,6 +356,9 @@
       const st = perUl < WBC_RANGE[0] ? "below" : perUl > WBC_RANGE[1] ? "above" : "within";
       $("conc").textContent += " WBC: " + Math.round(perUl).toLocaleString() + " per \u00B5L (" + st +
         " the usual adult range of 4,500 to 11,000).";
+      if (side !== 1) $("conc").textContent += " CHECK: counted square side is " + side +
+        " mm; for a WBC corner square it should be 1 mm, otherwise this number is wrong.";
+      if (lr.wbcInfo) $("conc").textContent += " Detector: " + lr.wbcInfo;
     }
 
     const calibrate = $("xCalib").checked;                                // NEW
