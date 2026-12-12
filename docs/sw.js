@@ -3,8 +3,8 @@ const CACHE = "biovision-v14";   // change this number every time you edit ANY f
 
 // Must cache successfully, otherwise the install fails (so you notice a missing file)
 const CORE = [
-  "./", "index.html", "style.css", "core.js","wbc_detection.js", "app.js",
-  "report.js", "storage.js", "manifest.webmanifest"
+  "./", "index.html", "style.css", "core.js", "app.js",
+  "wbc_detection.js", "report.js", "storage.js", "manifest.webmanifest"
 ];
 
 // Nice to have, a failure here will not block the install
