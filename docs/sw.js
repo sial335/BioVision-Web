@@ -1,5 +1,5 @@
 /* BioVision service worker: caches the app so it opens with NO internet after the first visit. */
-const CACHE = "biovision-v14";   // change this number every time you edit ANY file
+const CACHE = "biovision-v15";   // change this number every time you edit ANY file
 
 // Must cache successfully, otherwise the install fails (so you notice a missing file)
 const CORE = [
