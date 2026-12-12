@@ -46,7 +46,8 @@
   <section class="card" id="viewSection" hidden>
     <h2>3. Counting square</h2>
     <p class="hint">Move the green box so it covers ONE counting square (bounded by the triple lines).
-       Only cells inside it are counted. For WBC, cover the whole 1 mm corner square, set the square side to 1 mm, and use the radius sliders as the speck radius in pixels.</p>
+       Only cells inside it are counted. For WBC: cover the whole 1 mm corner square, set the square side to 1 mm,
+       tick the calibration box, keep squares counted at 1, and use the radius sliders as the speck radius in pixels.</p>
     <canvas id="view"></canvas>
     <div class="sliders">
       <label>Left <output id="oLeft">25</output>%<input id="left" type="range" min="0" max="95" value="25"></label>
@@ -108,8 +109,8 @@
         onerror="document.getElementById('status').textContent='opencv.js missing';document.getElementById('status').className='badge bad';"></script>
 <script src="storage.js"></script>
 <script src="core.js"></script>
-<script src="report.js"></script>
 <script src="wbc_detection.js"></script>
+<script src="report.js"></script>
 <script src="app.js"></script>
 <!-- the service worker is registered inside app.js -->
 
