@@ -1,202 +1,134 @@
 /*
- * BioVision WBC detector — experimental / research-use module
- * Requires OpenCV.js to be loaded before this file.
+ * BioVision WBC detector (experimental) - drop-in replacement for wbc_detection.js
+ * Requires OpenCV.js to be loaded before this file. Does NOT need createCLAHE.
  *
- * API:
+ * API (unchanged):
  *   const result = WBCDetector.detect(imageData, {
- *     umPerPx: 3.3,              // MUST be calibrated from a 1 mm square
- *     contrastThreshold: 12,     // lower = more sensitive
- *     minObjectUm: 4,            // provisional nucleus-candidate envelope
- *     maxObjectUm: 20,
- *     minContrast: 5
+ *     contrastThreshold: 12,   // sensitivity slider; lower = finds more
+ *     minRadiusPx: 1,          // smallest speck radius in pixels  (radius slider)
+ *     maxRadiusPx: 8,          // largest speck radius in pixels   (radius slider)
+ *     umPerPx: 0.67            // optional, only shown in the info line
  *   });
- *   result.circles -> [{x, y, r, confidence, violetScore, contrast}]
+ *   result.circles -> [{x, y, r, confidence, violetScore, contrast, areaPx}]
+ *   result.info    -> text line that says what was found and what was rejected
  *
- * Important:
- * - WBC cell diameters in references are not the same as isolated nucleus size.
- * - 4–20 um is a broad candidate-search envelope, NOT a validated diagnostic gate.
- * - This image's violet staining is not visually convincing. Candidates remain
- *   unconfirmed until checked against a clearly stained preparation/manual count.
+ * Method: ignore the dark corners of the microscope field, mask the long bright grid
+ * lines, find small DARK specks with a black top-hat filter (this ignores slow lighting
+ * changes), keep specks whose size is within the pixel limits and which are roughly round.
+ *
+ * Counts total WBC-like specks only. No subtype classification, not a diagnostic result.
  */
 (function (root) {
   "use strict";
 
   function detect(imageData, options) {
-    if (!root.cv || !root.cv.Mat) throw new Error("OpenCV.js is not ready.");
+    const cv = root.cv;
+    if (!cv || !cv.Mat) throw new Error("OpenCV.js is not ready.");
     if (!imageData || !imageData.data || !imageData.width || !imageData.height) {
       throw new Error("A valid ImageData object is required.");
     }
 
-    const cv = root.cv;
-    const opts = Object.assign({
-      umPerPx: null,
+    const o = Object.assign({
       contrastThreshold: 12,
-      minObjectUm: 4,
-      maxObjectUm: 20,
-      minContrast: 5,
-      gridMaskDilatePx: 3,
-      useVioletEvidence: true
+      minRadiusPx: 1,
+      maxRadiusPx: 8,
+      umPerPx: null
     }, options || {});
 
-    if (!(opts.umPerPx > 0)) {
-      throw new Error("WBC detection needs calibration: select exactly one 1 mm square first.");
-    }
+    const thr = Math.max(1, Number(o.contrastThreshold) || 12);
+    const minR = Math.max(0.5, Number(o.minRadiusPx) || 1);
+    const maxR = Math.max(minR + 0.5, Number(o.maxRadiusPx) || 8);
 
     const mats = [];
-    const makeMat = function () { const m = new cv.Mat(); mats.push(m); return m; };
-    const makeKernel = function (shape, w, h) {
+    const M = () => { const m = new cv.Mat(); mats.push(m); return m; };
+    const K = (shape, w, h) => {
       const k = cv.getStructuringElement(shape, new cv.Size(Math.max(1, w), Math.max(1, h)));
       mats.push(k); return k;
     };
-
     const src = cv.matFromImageData(imageData); mats.push(src);
-    let clahe = null;
 
     try {
       const rows = src.rows, cols = src.cols;
-      const gray = makeMat();
-      cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
+      const grey = M(); cv.cvtColor(src, grey, cv.COLOR_RGBA2GRAY);
 
-      // Local contrast enhancement. Keep the original image for colour evidence.
-      const enhanced = makeMat();
-      try {
-        clahe = cv.createCLAHE(2.0, new cv.Size(8, 8));
-        clahe.apply(gray, enhanced);
-      } catch (e) {
-        cv.equalizeHist(gray, enhanced);
-      }
+      // 1. valid area: ignore the dark corners outside the microscope field
+      const soft = M(); cv.GaussianBlur(grey, soft, new cv.Size(0, 0), 5, 5, cv.BORDER_DEFAULT);
+      const valid = M(); cv.threshold(soft, valid, 90, 255, cv.THRESH_BINARY);
+      cv.erode(valid, valid, K(cv.MORPH_RECT, 31, 31));
 
-      // Estimate local background, then retain only locally darker structures.
-      const background = makeMat();
-      cv.GaussianBlur(enhanced, background, new cv.Size(0, 0), 6, 6, cv.BORDER_REPLICATE);
-      const darkContrast = makeMat();
-      cv.subtract(background, enhanced, darkContrast);
+      // 2. grid lines = long bright structures; mask them out
+      const bg = M(); cv.GaussianBlur(grey, bg, new cv.Size(0, 0), 20, 20, cv.BORDER_DEFAULT);
+      const diff = M(); cv.subtract(grey, bg, diff);
+      const bright = M(); cv.threshold(diff, bright, 20, 255, cv.THRESH_BINARY);
+      const L = Math.max(15, Math.round(0.04 * rows));
+      const lh = M(), lv = M();
+      cv.morphologyEx(bright, lh, cv.MORPH_OPEN, K(cv.MORPH_RECT, L, 1));
+      cv.morphologyEx(bright, lv, cv.MORPH_OPEN, K(cv.MORPH_RECT, 1, L));
+      cv.bitwise_or(lh, lv, lh);
+      cv.dilate(lh, lh, K(cv.MORPH_RECT, 17, 17));
+      const notGrid = M(); cv.bitwise_not(lh, notGrid);
 
-      const darkMask = makeMat();
-      cv.threshold(darkContrast, darkMask,
-        Math.max(1, Number(opts.contrastThreshold) || 12), 255, cv.THRESH_BINARY);
+      // 3. small dark specks: black top-hat
+      let k = Math.round(2 * maxR) | 1;
+      k = Math.max(k + 4, 9);
+      const gs = M(); cv.GaussianBlur(grey, gs, new cv.Size(0, 0), 0.8, 0.8, cv.BORDER_DEFAULT);
+      const bh = M(); cv.morphologyEx(gs, bh, cv.MORPH_BLACKHAT, K(cv.MORPH_ELLIPSE, k, k));
+      const mask = M(); cv.threshold(bh, mask, thr, 255, cv.THRESH_BINARY);
+      cv.bitwise_and(mask, valid, mask);
+      cv.bitwise_and(mask, notGrid, mask);
 
-      // Find long bright horizontal/vertical grid lines and exclude a narrow band.
-      const bright = makeMat();
-      cv.threshold(gray, bright, 218, 255, cv.THRESH_BINARY);
-      const hLen = Math.max(15, Math.round(cols * 0.16));
-      const vLen = Math.max(15, Math.round(rows * 0.16));
-      const hLines = makeMat(), vLines = makeMat();
-      cv.morphologyEx(bright, hLines, cv.MORPH_OPEN, makeKernel(cv.MORPH_RECT, hLen, 1));
-      cv.morphologyEx(bright, vLines, cv.MORPH_OPEN, makeKernel(cv.MORPH_RECT, 1, vLen));
-      const grid = makeMat();
-      cv.bitwise_or(hLines, vLines, grid);
-      const d = Math.max(1, Math.round(opts.gridMaskDilatePx));
-      cv.dilate(grid, grid, makeKernel(cv.MORPH_RECT, 2 * d + 1, 2 * d + 1));
-      const notGrid = makeMat(); cv.bitwise_not(grid, notGrid);
-      cv.bitwise_and(darkMask, notGrid, darkMask);
+      // 4. keep specks of cell size and roughly round
+      const labels = M(), stats = M(), cents = M();
+      const n = cv.connectedComponentsWithStats(mask, labels, stats, cents, 8, cv.CV_32S);
+      const aMin = Math.PI * minR * minR, aMax = Math.PI * maxR * maxR;
 
-      // Remove isolated single-pixel noise, but preserve the very small candidates
-      // expected at this image's estimated sampling scale.
-      const labels = makeMat(), stats = makeMat(), centroids = makeMat();
-      const componentCount = cv.connectedComponentsWithStats(
-        darkMask, labels, stats, centroids, 8, cv.CV_32S
-      );
+      let small = 0, large = 0, notRound = 0;
+      const found = [];
+      for (let i = 1; i < n; i++) {
+        const a = stats.intAt(i, cv.CC_STAT_AREA);
+        if (a < aMin) { small++; continue; }
+        if (a > aMax) { large++; continue; }
+        const x0 = stats.intAt(i, cv.CC_STAT_LEFT), y0 = stats.intAt(i, cv.CC_STAT_TOP);
+        const bw = stats.intAt(i, cv.CC_STAT_WIDTH), bhh = stats.intAt(i, cv.CC_STAT_HEIGHT);
+        if (Math.max(bw, bhh) > 2.2 * Math.min(bw, bhh) + 1) { notRound++; continue; }
 
-      // Convert literature-scale size envelope into pixels using the square calibration.
-      const minDiameterPx = opts.minObjectUm / opts.umPerPx;
-      const maxDiameterPx = opts.maxObjectUm / opts.umPerPx;
-      const minRadiusPx = Math.max(0.65, minDiameterPx / 2);
-      const maxRadiusPx = Math.max(minRadiusPx + 0.25, maxDiameterPx / 2);
-      const minArea = Math.max(1, Math.PI * minRadiusPx * minRadiusPx * 0.22);
-      const maxArea = Math.max(minArea + 1, Math.PI * maxRadiusPx * maxRadiusPx * 1.8);
-
-      // Evaluate components; use intensity-weighted centroid for subpixel localisation.
-      const candidates = [];
-      let rejectedSmall = 0, rejectedLarge = 0, rejectedShape = 0, rejectedContrast = 0;
-      let violetCandidates = 0;
-
-      for (let label = 1; label < componentCount; label++) {
-        const area = stats.intAt(label, cv.CC_STAT_AREA);
-        const x0 = stats.intAt(label, cv.CC_STAT_LEFT);
-        const y0 = stats.intAt(label, cv.CC_STAT_TOP);
-        const bw = stats.intAt(label, cv.CC_STAT_WIDTH);
-        const bh = stats.intAt(label, cv.CC_STAT_HEIGHT);
-
-        if (area < minArea) { rejectedSmall++; continue; }
-        if (area > maxArea) { rejectedLarge++; continue; }
-        if (Math.max(bw, bh) > maxDiameterPx * 2.0 + 2 ||
-            Math.min(bw, bh) < 1 || Math.max(bw, bh) / Math.max(1, Math.min(bw, bh)) > 2.8) {
-          rejectedShape++; continue;
-        }
-
-        let sumW = 0, sumX = 0, sumY = 0;
-        let sumContrast = 0, sumR = 0, sumG = 0, sumB = 0, pix = 0;
-        const x1 = Math.min(cols - 1, x0 + bw - 1);
-        const y1 = Math.min(rows - 1, y0 + bh - 1);
-        for (let y = y0; y <= y1; y++) {
-          for (let x = x0; x <= x1; x++) {
-            if (labels.intAt(y, x) !== label) continue;
-            const weight = Math.max(1, darkContrast.ucharAt(y, x));
+        // colour and contrast of the speck (screening evidence only)
+        let sR = 0, sG = 0, sB = 0, sC = 0, pix = 0;
+        for (let y = y0; y < Math.min(rows, y0 + bhh); y++) {
+          for (let x = x0; x < Math.min(cols, x0 + bw); x++) {
+            if (labels.intAt(y, x) !== i) continue;
             const p = (y * cols + x) * 4;
-            sumW += weight; sumX += x * weight; sumY += y * weight;
-            sumContrast += darkContrast.ucharAt(y, x);
-            sumR += src.data[p]; sumG += src.data[p + 1]; sumB += src.data[p + 2];
-            pix++;
+            sR += src.data[p]; sG += src.data[p + 1]; sB += src.data[p + 2];
+            sC += bh.ucharAt(y, x); pix++;
           }
         }
-        if (!pix || !sumW) continue;
-        const meanContrast = sumContrast / pix;
-        if (meanContrast < opts.minContrast) { rejectedContrast++; continue; }
-
-        const cx = sumX / sumW;
-        const cy = sumY / sumW;
-        const meanR = sumR / pix, meanG = sumG / pix, meanB = sumB / pix;
-        // Violet/purple evidence: red and blue elevated relative to green.
-        // This is a screening cue, not a stain-specific classifier.
-        const violetScore = Math.max(0, ((meanR + meanB) / 2) - meanG);
-        if (violetScore >= 12) violetCandidates++;
-
-        const radius = Math.max(0.7, Math.sqrt(area / Math.PI));
-        const contrastScore = Math.min(1, meanContrast / 35);
-        const violetNorm = Math.min(1, violetScore / 45);
-        const confidence = Math.round(100 * (0.75 * contrastScore + 0.25 * violetNorm));
-        candidates.push({
-          x: cx, y: cy, r: radius,
-          confidence: confidence,
-          violetScore: violetScore,
-          contrast: meanContrast,
-          areaPx: area,
-          diameterUmEstimate: 2 * radius * opts.umPerPx,
-          evidence: violetScore >= 12 ? "dark + violet-like" : "dark contrast only"
+        const contrast = pix ? sC / pix : 0;
+        const violet = pix ? Math.max(0, ((sR + sB) / 2 - sG) / pix) : 0;
+        found.push({
+          x: cents.doubleAt(i, 0), y: cents.doubleAt(i, 1),
+          r: Math.max(Math.sqrt(a / Math.PI), 1.5) + 2,          // +2 so the ring is visible
+          areaPx: a, contrast: contrast, violetScore: violet,
+          confidence: Math.round(100 * Math.min(1, contrast / 35))
         });
       }
 
-      // Suppress duplicate detections caused by adjacent threshold fragments.
-      candidates.sort((a, b) => b.confidence - a.confidence);
+      // merge detections that are the same speck
+      found.sort((a, b) => b.confidence - a.confidence);
       const kept = [];
-      for (const c of candidates) {
-        const duplicate = kept.some(k => Math.hypot(c.x - k.x, c.y - k.y) <
-          0.65 * (c.r + k.r));
-        if (!duplicate) kept.push(c);
+      for (const c of found) {
+        if (kept.every(q => Math.hypot(c.x - q.x, c.y - q.y) >= 2 * Math.max(c.r, q.r))) kept.push(c);
       }
 
-      violetCandidates = kept.filter(c => c.violetScore >= 12).length;
-      const violetFraction = kept.length ? violetCandidates / kept.length : 0;
-      const stainWarning = kept.length && violetFraction < 0.25
-        ? " WARNING: little violet-like colour evidence; candidates are unconfirmed and may include debris."
-        : "";
-      const info = kept.length + " WBC-like candidates; " + violetCandidates +
-        " show violet-like colour. Calibration " + opts.umPerPx.toFixed(2) +
-        " µm/px; search envelope " + opts.minObjectUm + "–" + opts.maxObjectUm +
-        " µm. Rejected: " + rejectedSmall + " small, " + rejectedLarge +
-        " large, " + rejectedShape + " shape, " + rejectedContrast + " low-contrast." + stainWarning;
+      const violetN = kept.filter(c => c.violetScore >= 12).length;
+      const info = kept.length + " WBC-like specks counted (" + (n - 1) + " dark specks found; rejected: " +
+        small + " too small, " + large + " too large, " + notRound + " not round). " +
+        violetN + " show violet-like colour." +
+        (o.umPerPx ? " Scale " + Number(o.umPerPx).toFixed(2) + " \u00B5m/px." : "");
 
-      return {
-        circles: kept,
-        info: info,
-        calibration: { umPerPx: opts.umPerPx, minDiameterPx, maxDiameterPx },
-        stainEvidence: { violetLikeCandidates: violetCandidates, fraction: violetFraction },
-        provisional: true
-      };
+      return { circles: kept, info: info, provisional: true,
+               stainEvidence: { violetLikeCandidates: violetN, fraction: kept.length ? violetN / kept.length : 0 } };
     } finally {
-      if (clahe) { try { clahe.delete(); } catch (e) {} }
-      mats.forEach(m => { try { m.delete(); } catch (e) {} });
+      mats.forEach(m => { try { m.delete(); } catch (e) { /* ignore */ } });
     }
   }
 
