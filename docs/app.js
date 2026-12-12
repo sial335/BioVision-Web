@@ -13,7 +13,7 @@
     rbc:    { minR: 8, maxR: 16, sens: 18 },
     pollen: { minR: 24, maxR: 44, sens: 26 },
     yeast:  { minR: 6, maxR: 14, sens: 18 },
-    wbc:    { minR: 1, maxR: 8, sens: 12 }
+    wbc:    { minR: 1, maxR: 8, sens: 12 }     // WBC: radius sliders = speck radius in pixels; sensitivity = detection threshold
   };
 
   const STORE_KEY = "cellcounter_history_v1";
@@ -213,11 +213,10 @@
       }
     }
 
-    // Higher resolution is reserved for WBC mode.
-    const maxSide = mode === "wbc" ? 2600 : MAX_SIDE;
+    // Same size cap for every mode (the WBC detector was tuned at about 1500 px).
     const scale = Math.min(
       1,
-      maxSide / Math.max(bmp.width, bmp.height)
+      MAX_SIDE / Math.max(bmp.width, bmp.height)
     );
 
     srcCanvas.width = Math.round(bmp.width * scale);
@@ -285,9 +284,10 @@
     }
   }
 
-  // Dedicated WBC detector wrapper.
-  // Counts total WBC-like candidates only; no subtype classification.
-  function detectWbc(imageData, thr, umPerPx) {
+  // Dedicated WBC detector wrapper (wbc_detection.js).
+  // Counts total WBC-like specks only; no subtype classification.
+  // thr = sensitivity slider; minR / maxR = radius sliders in pixels.
+  function detectWbc(imageData, thr, minR, maxR, umPerPx) {
     if (
       !window.WBCDetector ||
       typeof window.WBCDetector.detect !== "function"
@@ -299,13 +299,10 @@
     }
 
     return window.WBCDetector.detect(imageData, {
-      umPerPx: umPerPx,
       contrastThreshold: thr,
-      minObjectUm: 4,
-      maxObjectUm: 20,
-      minContrast: 5,
-      gridMaskDilatePx: 3,
-      useVioletEvidence: true
+      minRadiusPx: minR,
+      maxRadiusPx: Math.max(maxR, minR + 1),
+      umPerPx: umPerPx
     });
   }
 
@@ -368,7 +365,7 @@
 
           wbcUmPerPx = Core.umPerPx(w, 1);
 
-          const wr = detectWbc(crop, sens, wbcUmPerPx);
+          const wr = detectWbc(crop, sens, minR, maxR, wbcUmPerPx);
 
           circles = wr.circles;
           wbcInfo = wr.info || "";
@@ -503,13 +500,14 @@
 
     if (mode === "wbc") {
       $("conc").textContent =
-        "Total WBC-like candidates: " + res.total +
+        "Total WBC-like specks: " + res.total +
         ". Estimated concentration: " +
         Math.round(conc).toLocaleString() +
-        " cells/mL. Ignored at right/bottom border: " +
+        " cells/mL (" + Math.round(conc / 1000).toLocaleString() + " per µL). " +
+        "Ignored at right/bottom border: " +
         res.excluded.length + ". " +
         (lr.wbcInfo || "") +
-        " Experimental enumeration only; manually verify candidates.";
+        " Experimental enumeration only; manually verify the marked specks.";
 
     } else {
       $("conc").textContent =
@@ -1028,7 +1026,7 @@
 
     if (mode === "wbc") {
       lines.push(
-        "Experimental total WBC-like candidate enumeration only; " +
+        "Experimental total WBC-like speck enumeration only; " +
         "not a differential count or clinical result."
       );
 
