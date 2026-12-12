@@ -129,6 +129,19 @@
     el.style.color = bad ? "#c62828" : "";
   }
 
+  // message shown right under the Count button (the #msg line is at the top of the page)
+  function countMsg(text, bad) {
+    let el = $("countMsg");
+    if (!el) {
+      el = document.createElement("p");
+      el.id = "countMsg";
+      el.className = "hint";
+      $("btnCount").insertAdjacentElement("afterend", el);
+    }
+    el.textContent = text;
+    el.style.color = bad ? "#c62828" : "";
+  }
+
   function bindRange(id, outId) {
     const el = $(id);
     const out = $(outId);
@@ -310,17 +323,20 @@
   function runCount() {
     if (!hasImage) {
       msg("Take or choose a photo first.");
+      countMsg("Take or choose a photo first.", true);
       return;
     }
 
     if (!cvReady) {
       msg("OpenCV is still loading, try again in a moment.");
+      countMsg("OpenCV is still loading, try again in a moment.", true);
       return;
     }
 
     const btn = $("btnCount");
     btn.disabled = true;
     btn.textContent = "Counting…";
+    countMsg("");
 
     setTimeout(function () {
       try {
@@ -339,31 +355,9 @@
         let wbcUmPerPx = null;
 
         if (mode === "wbc") {
-          const side = +$("xSide").value || 1;
-
-          if (side !== 1 || !$("xCalib").checked) {
-            throw new Error(
-              "For WBC mode, select 1 mm (large square) and tick " +
-              "the box confirming that the green box covers exactly " +
-              "one 1 mm square."
-            );
-          }
-
-          if (Math.max(1, +$("squares").value || 1) !== 1) {
-            throw new Error(
-              "WBC mode currently processes one 1 mm square per image. " +
-              "Set number of squares to 1."
-            );
-          }
-
-          if (Math.abs(w - h) > Math.max(w, h) * 0.03) {
-            throw new Error(
-              "The WBC counting box must be square. Adjust the green " +
-              "box so its width and height are within 3% of each other."
-            );
-          }
-
-          wbcUmPerPx = Core.umPerPx(w, 1);
+          // No blocking checks: the detector works in pixels. The square side only affects the
+          // concentration, and updateMetrics() warns when it is not 1 mm.
+          wbcUmPerPx = Core.umPerPx(w, +$("xSide").value || 1);
 
           const wr = detectWbc(crop, sens, minR, maxR, wbcUmPerPx);
 
@@ -414,10 +408,9 @@
         $("results").scrollIntoView({ behavior: "smooth" });
 
       } catch (e) {
-        msg(
-          "Counting failed: " +
-          (e && e.message ? e.message : e)
-        );
+        const m = "Counting failed: " + (e && e.message ? e.message : e);
+        msg(m);
+        countMsg(m, true);
       } finally {
         btn.disabled = false;
         btn.textContent = "Count cells";
@@ -507,7 +500,11 @@
         "Ignored at right/bottom border: " +
         res.excluded.length + ". " +
         (lr.wbcInfo || "") +
-        " Experimental enumeration only; manually verify the marked specks.";
+        " Experimental enumeration only; manually verify the marked specks." +
+        (side !== 1
+          ? " CHECK: counted square side is " + side + " mm; for a 1 mm WBC corner square choose 1 mm, " +
+            "otherwise the concentration is wrong."
+          : "");
 
     } else {
       $("conc").textContent =
