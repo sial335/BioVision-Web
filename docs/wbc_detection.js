@@ -51,10 +51,17 @@
       const rows = src.rows, cols = src.cols;
       const grey = M(); cv.cvtColor(src, grey, cv.COLOR_RGBA2GRAY);
 
-      // 1. valid area: ignore the dark corners outside the microscope field
+      // brightness of this photo (median of a sample of pixels), so dim or bright photos both work
+      const gd = grey.data, step = Math.max(1, Math.floor(gd.length / 20000)), sample = [];
+      for (let i = 0; i < gd.length; i += step) sample.push(gd[i]);
+      sample.sort((a, b) => a - b);
+      const med = Math.max(30, sample[sample.length >> 1]);
+
+      // 1. valid area: ignore the dark corners outside the microscope field (relative to this photo)
       const soft = M(); cv.GaussianBlur(grey, soft, new cv.Size(0, 0), 5, 5, cv.BORDER_DEFAULT);
-      const valid = M(); cv.threshold(soft, valid, 90, 255, cv.THRESH_BINARY);
+      const valid = M(); cv.threshold(soft, valid, Math.max(15, 0.45 * med), 255, cv.THRESH_BINARY);
       cv.erode(valid, valid, K(cv.MORPH_RECT, 31, 31));
+      const validPct = Math.round(100 * cv.countNonZero(valid) / (rows * cols));
 
       // 2. grid lines = long bright structures; mask them out
       const bg = M(); cv.GaussianBlur(grey, bg, new cv.Size(0, 0), 20, 20, cv.BORDER_DEFAULT);
@@ -73,7 +80,9 @@
       k = Math.max(k + 4, 9);
       const gs = M(); cv.GaussianBlur(grey, gs, new cv.Size(0, 0), 0.8, 0.8, cv.BORDER_DEFAULT);
       const bh = M(); cv.morphologyEx(gs, bh, cv.MORPH_BLACKHAT, K(cv.MORPH_ELLIPSE, k, k));
-      const mask = M(); cv.threshold(bh, mask, thr, 255, cv.THRESH_BINARY);
+      // sensitivity is defined for a photo of normal brightness (about 200); scale it for dim or bright photos
+      const thrEff = Math.max(3, thr * Math.min(1.25, Math.max(0.6, med / 200)));
+      const mask = M(); cv.threshold(bh, mask, thrEff, 255, cv.THRESH_BINARY);
       cv.bitwise_and(mask, valid, mask);
       cv.bitwise_and(mask, notGrid, mask);
 
@@ -123,6 +132,10 @@
       const info = kept.length + " WBC-like specks counted (" + (n - 1) + " dark specks found; rejected: " +
         small + " too small, " + large + " too large, " + notRound + " not round). " +
         violetN + " show violet-like colour." +
+        (kept.length === 0
+          ? " NO SPECKS COUNTED: try Sensitivity 8 to 10 and Smallest radius 1." +
+            (validPct < 50 ? " Only " + validPct + "% of the box looks like bright microscope field; move the green box onto the grid." : "")
+          : "") +
         (o.umPerPx ? " Scale " + Number(o.umPerPx).toFixed(2) + " \u00B5m/px." : "");
 
       return { circles: kept, info: info, provisional: true,
