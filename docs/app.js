@@ -1284,7 +1284,9 @@
     });
 
     buildPanels();
-    applyMode("rbc");
+    // start in the mode that is actually selected (browsers restore the radio button after a reload)
+    const checkedMode = document.querySelector("input[name=mode]:checked");
+    applyMode(checkedMode ? checkedMode.value : "rbc");
     renderHistory();
     refreshGrowth();
     refreshAccuracy();
