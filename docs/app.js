@@ -3,7 +3,7 @@
  * WBC total-cell enumeration uses the separate wbc_detection.js module.
  * RBC, pollen, yeast, saved history, reports and CSV export are retained.
  */
-(function () {
+(function () { 
   "use strict";
 
   const $ = id => document.getElementById(id);
